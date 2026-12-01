@@ -11,10 +11,14 @@ class PublicPulse:
     beat: int
     previous: int | None
     decision: dict | None
+    guarded: bool = False
 
     def as_dict(self):
-        return {'session': self.session, 'beat': self.beat, 'previous': self.previous,
-                'decision': self.decision}
+        signal = {'session': self.session, 'beat': self.beat, 'previous': self.previous,
+                  'decision': self.decision}
+        if self.guarded:
+            signal['guarded'] = True
+        return signal
 
     @classmethod
     def from_dict(cls, body):
@@ -26,7 +30,10 @@ class PublicPulse:
         if decision is not None:
             request, proof, claims = fields(decision, 'request', 'proof', 'claims')
             decision = bound_decision(session, beat, request, proof, claims)
-        return cls(session, beat, previous, decision)
+        guarded = body.get('guarded', False)
+        if type(guarded) is not bool:
+            raise BusinessError('invalid_guarded', 'guarded must be a boolean')
+        return cls(session, beat, previous, decision, guarded)
 
 
 def issue_pulse(programs, ledger, session, beat):

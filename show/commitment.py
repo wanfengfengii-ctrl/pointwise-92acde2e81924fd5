@@ -55,6 +55,8 @@ class ShowLedger:
                 session TEXT NOT NULL,
                 beat INTEGER NOT NULL,
                 payload TEXT NOT NULL,
+                guarded INTEGER NOT NULL DEFAULT 0,
+                closed INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (session, beat)
             );
         ''')
@@ -162,7 +164,39 @@ class ShowLedger:
             confirmed = self._confirmed(connection, session, beat)
             pulse = {'session': session, 'beat': beat, 'previous': previous_planned_beat(schedule, beat),
                      'decision': decode(confirmed['decision']) if confirmed is not None else None}
-            connection.execute('INSERT INTO public_pulses VALUES (?, ?, ?)', (session, beat, encode(pulse)))
+            connection.execute('INSERT INTO public_pulses VALUES (?, ?, ?, 0, 0)',
+                               (session, beat, encode(pulse)))
+            self._close_pending(connection, session, beat)
+            return pulse
+
+    def record_guarded_pulse(self, session, beat, schedule):
+        with self.db.write() as connection:
+            existing = self._pulse(connection, session, beat)
+            if existing is not None:
+                payload = decode(existing['payload'])
+                if not payload.get('guarded'):
+                    raise BusinessError('pulse_mode_conflict',
+                                        'This beat was already issued as an ordinary public pulse', 409)
+                return payload
+            rows = connection.execute('SELECT beat FROM public_pulses WHERE session=?', (session,))
+            issued = {row['beat'] for row in rows}
+            next_beat = next_unissued_beat(schedule, issued)
+            if next_beat != beat:
+                raise BusinessError('beat_out_of_order', f'The next unissued beat is {next_beat}', 409)
+            other_guard = connection.execute(
+                'SELECT beat FROM public_pulses WHERE session=? AND guarded=1 AND closed=0',
+                (session,)).fetchone()
+            if other_guard is not None:
+                raise BusinessError('guard_already_issued',
+                                    f'The session already has guarded beat {other_guard["beat"]}', 409)
+            confirmed = self._confirmed(connection, session, beat)
+            if confirmed is None:
+                raise BusinessError('cut_not_confirmed', 'The guarded beat has no confirmed scene', 409)
+            pulse = {'session': session, 'beat': beat,
+                     'previous': previous_planned_beat(schedule, beat),
+                     'decision': decode(confirmed['decision']), 'guarded': True}
+            connection.execute('INSERT INTO public_pulses VALUES (?, ?, ?, 1, 0)',
+                               (session, beat, encode(pulse)))
             self._close_pending(connection, session, beat)
             return pulse
 
@@ -172,3 +206,24 @@ class ShowLedger:
         if row is None:
             raise BusinessError('pulse_not_issued', 'The public beat has not been issued', 404)
         return decode(row['payload'])
+
+    def open_guarded_beat(self, session):
+        """Return the still-open guarded beat, if any."""
+        with self.db.read() as connection:
+            row = connection.execute(
+                'SELECT beat FROM public_pulses WHERE session=? AND guarded=1 AND closed=0 ORDER BY beat',
+                (session,)).fetchone()
+        return None if row is None else row['beat']
+
+    def mark_guarded_closed(self, session, beat):
+        with self.db.write() as connection:
+            connection.execute(
+                'UPDATE public_pulses SET closed=1 WHERE session=? AND beat=? AND guarded=1',
+                (session, beat))
+
+    def confirmed_proof_at(self, session, beat):
+        with self.db.read() as connection:
+            row = self._confirmed(connection, session, beat)
+        if row is None:
+            return None
+        return decode(row['decision'])['proof']

@@ -9,10 +9,11 @@ MAX_BEAT = 2**63 - 1
 
 
 class BusinessError(Exception):
-    def __init__(self, code, message, status=400):
+    def __init__(self, code, message, status=400, extra=None):
         super().__init__(message)
         self.code = code
         self.status = status
+        self.extra = extra or {}
 
     def as_dict(self):
         return {'code': self.code, 'message': str(self)}

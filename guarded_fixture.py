@@ -67,6 +67,15 @@ def observe(probe_v1):
         signal = app.desk("POST", "/pulses", body)["pulse"]
         if app.lookup("/pulses", 12)["pulse"] != signal:
             raise AssertionError("Beat 12 changed on readback")
+        if probe_v1:
+            # The guarded signal is never allowed on the ordinary public path.
+            refused = app.deliver("right", signal, status=409)
+            if refused["error"]["code"] != "guarded_signal_blocked":
+                raise AssertionError(f"Expected guarded_signal_blocked, got {refused}")
+            guarded = {"guarded": True, "blocked_on_public_pulse": True,
+                       "next_beat_held": app.pulse(14, deliver=False, status=202)["error"]["code"]}
+            print(encode({"probe_v1": guarded}))
+            return
         release = hold_post(app, "right", "/public-pulse", signal)
         left_previous = app.lookup("/local-actual", 11, role="left")["actual"]
         app.lookup("/local-actual", 12, role="left", status=404)

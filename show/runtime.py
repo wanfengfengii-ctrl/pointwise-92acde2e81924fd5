@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 from art.http import handle_proof_create, handle_proof_read
 from art.proofs import ProofStore
 from exhibit import SIDES, BusinessError, decode, encode
+from guarded.close import GuardCloseStore, handle_guarded_close
 from review.http import handle_read, handle_receive
 from review.inbox import ActualInbox
-from screen.http import (accept_local_claim, accept_public_pulse, handle_local_actual,
-                         handle_opening_install, handle_stage)
+from screen.http import (accept_local_claim, accept_public_pulse, handle_guarded_cut,
+                         handle_local_actual, handle_opening_install, handle_stage)
+from guarded.cut import GuardCutStore
 from screen.pages import ScreenPages
 from session.http import handle_later_arrangement, handle_program_read, handle_session_open
 from session.program import ProgramStore
@@ -61,7 +63,7 @@ def build_handler(routes):
                     arguments = {name: values[0] for name, values in query.items()}
                 payload, status = route(arguments), 200
             except BusinessError as error:
-                payload, status = {'error': error.as_dict()}, error.status
+                payload, status = {'error': {**error.as_dict(), **error.extra}}, error.status
             data = encode(payload).encode('utf-8')
             self.send_response(status)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -170,6 +172,7 @@ class Exhibition:
         programs = ProgramStore(self.root / 'programs.sqlite3', proofs)
         ledger = ShowLedger(self.root / 'show.sqlite3')
         inbox = ActualInbox(self.root / 'review.sqlite3')
+        closes = GuardCloseStore(self.root / 'guard-close.sqlite3')
 
         def install(registration):
             provision_opening(registration, self.send_screen)
@@ -189,21 +192,25 @@ class Exhibition:
             ('POST', '/preparations'): lambda body: handle_preparation(body, proofs, programs, ledger),
             ('POST', '/selections'): lambda body: handle_select(body, proofs, programs, ledger, claim),
             ('GET', '/selections'): lambda query: handle_selection_lookup(query, ledger),
-            ('POST', '/pulses'): lambda body: handle_pulse(body, programs, ledger, deliver),
+            ('POST', '/pulses'): lambda body: handle_pulse(body, programs, ledger, deliver, inbox),
             ('GET', '/pulses'): lambda query: handle_pulse_lookup(query, programs, ledger),
             ('POST', '/actuals'): lambda body: handle_receive(body, programs, proofs, inbox),
             ('GET', '/reviews'): lambda query: handle_read(query, programs, inbox),
+            ('POST', '/guarded-close'): lambda body: handle_guarded_close(
+                body, closes, ledger, inbox, programs, proofs),
         }
 
     def screen_routes(self, side):
         pages = ScreenPages(self.root / f'{side}.sqlite3', side)
         proofs = ProofStore(self.root / 'proofs.sqlite3', initialize=False)
+        cuts = GuardCutStore(self.root / f'{side}.sqlite3', side, proofs)
         programs = ProgramStore(self.root / 'programs.sqlite3', proofs, initialize=False)
         return {
             ('POST', '/opening-install'): lambda body: handle_opening_install(body, pages),
             ('POST', '/stage'): lambda body: handle_stage(body, proofs, programs, pages),
             ('POST', '/claim'): lambda body: accept_local_claim(body, pages),
             ('POST', '/public-pulse'): lambda body: accept_public_pulse(body, pages),
+            ('POST', '/guarded-cut'): lambda body: handle_guarded_cut(body, pages, cuts),
             ('GET', '/local-actual'): lambda query: handle_local_actual(query, pages),
         }
 

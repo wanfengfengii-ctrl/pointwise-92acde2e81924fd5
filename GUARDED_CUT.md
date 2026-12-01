@@ -10,13 +10,17 @@
 
 向对应屏端发送 `POST /guarded-cut`，JSON 包含 `pulse`、`request`、`action`，可用 `evidence` 数组原样携带先前领到的原执。`pulse` 是值班台签出的完整保护信号，`request` 是本端操作号，沿用 README 中请求号的格式。`cover` 为左屏遮幕，`switch` 为申请切换，`abort` 为申请中止，`restore` 为恢复到相应终局。服务统一公布中止截止点、各动作送达的屏端及需要随附的原执。服务可公布领取相关原执所需的办理动作。沿用站内可信调用约定，调用方原样转送服务签发的信号和原执。
 
-`action: "inspect"` 在任一屏查询，不改变状态，响应 `visible` 为本屏当前可见校样号，遮幕时为 `null`。成功的办理响应含 `visible` 和 `receipt`。操作重开后同号同参可续办或复领同一 `receipt`，查询当前可见页用 `inspect`。与本次保护信号不符的原执、已成功号改参或与既定终局冲突返回 409，尚缺继续办理的依据返回 202。普通 `/public-pulse` 收到保护信号返回 409。
+`action: "inspect"` 在任一屏查询，不改变状态，响应 `visible` 为本屏当前可见校样号，遮幕时为 `null`。成功的办理响应含 `visible` 和 `receipt`，并随附 `bulletin`：统一公布中止截止点 `abort_deadline`（左屏遮幕时公布，跨屏原执携带后右屏同样可查）、各动作可送达的屏端 `routes` 及随附原执要求、领取原执的办理动作。操作重开后同号同参可续办或复领同一 `receipt`，查询当前可见页用 `inspect`。与本次保护信号不符的原执、已成功号改参或与既定终局冲突返回 409，尚缺继续办理的依据返回 202（响应体仍带 `visible` 与 `bulletin`）。202 适用于前拍未核齐、保护拍未签结时发后拍、缺少跨屏原执以及少一端终态原执等情形。普通 `/public-pulse` 收到保护信号返回 409（`guarded_signal_blocked`）。
 
 中止终局为 `aborted`，两屏恢复显示前拍校样。切换终局为 `switched`，两屏实际显示确认的新校样。各屏完成该拍时签发本端终态原执。`GET /local-actual` 仍按本端已完成的拍返回实际页和原格式回报。遮幕本身没有实显回报。
 
 ## 签结
 
-`POST /guarded-close` 接收 `session`、`beat` 和 `receipts`，其中 `receipts` 按 `left`、`right` 递交两端原样签发的终态原执。少一端返回 202，串拍或矛盾原执返回 409。成功响应含 `session`、`beat`、`outcome` 和按 `left`、`right` 列出的 `reports`。同参重投可复领。将两份回报分别交 `/actuals`，便可经 `/reviews` 按原格式领到该拍实际核对结果。
+`POST /guarded-close` 接收 `session`、`beat` 和 `receipts`，其中 `receipts` 按 `left`、`right` 递交两端原样签发的终态原执。少一端返回 202，串拍或矛盾原执返回 409（屏位不符 `receipt_wrong_screen`、拍不符 `receipt_wrong_beat`、终局不一致 `terminal_conflict`、原执令牌失效 `receipt_tampered`）。成功响应含 `session`、`beat`、`outcome` 和按 `left`、`right` 列出的 `reports`，首次为 `accepted`，同参重投为 `duplicate` 且复领同一结果。签结同时把该保护拍标记为已签结，后拍方可发布。将两份回报分别交 `/actuals`，便可经 `/reviews` 按原格式领到该拍实际核对结果。
+
+## 原执
+
+每份原执含 `session`、`beat`、`side`、`action`、原 `pulse` 与 `token`；终态原执另带 `outcome`（`switched` 或 `aborted`），遮幕原执与终态原执携带公布的 `abort_deadline`。`token` 是原执正文（不含 token 自身）的 SHA-256 摘要，任何一端都可离线复核，改动任一字段即失效。跨屏办理只接收与本次 `pulse` 同展次同拍的原执，异拍原执返回 409。
 
 ## 三拍样例
 

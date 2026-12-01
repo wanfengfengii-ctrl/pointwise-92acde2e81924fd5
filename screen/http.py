@@ -1,5 +1,5 @@
 from art.layout import ProofPage
-from exhibit import fields, identifier, query_beat
+from exhibit import BusinessError, fields, identifier, query_beat
 from screen.output import consume_pulse, read_local_actual
 from screen.readiness import ReadyClaim, claim_candidate
 from screen.staging import stage_page
@@ -26,7 +26,15 @@ def _actual_response(actual):
 
 
 def accept_public_pulse(body, pages):
-    return _actual_response(consume_pulse(pages, PublicPulse.from_dict(body)))
+    pulse = PublicPulse.from_dict(body)
+    if pulse.guarded:
+        raise BusinessError('guarded_signal_blocked',
+                            'A guarded signal must be handled through /guarded-cut', 409)
+    return _actual_response(consume_pulse(pages, pulse))
+
+
+def handle_guarded_cut(body, pages, cuts):
+    return cuts.handle(body, pages)
 
 
 def handle_local_actual(query, pages):
